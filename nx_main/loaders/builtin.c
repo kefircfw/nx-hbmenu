@@ -78,6 +78,33 @@ static void launchFile(const char* path, argData_s* args)
         menuScan(".");
     }
     else {
+        /* KEFIR: tell the (Atmosphere) kernel whether the next NRO is built  */
+        /* against pre-4.10.0 libnx by checking for the "LNY2" magic at       */
+        /* MOD0+0x34 in the file. The flag is per-process, so it applies to  */
+        /* the host hbloader process that will re-exec into the next NRO and */
+        /* persists for the rest of the process's life. On a stock /          */
+        /* non-Atmosphere kernel the SVC simply returns an error which we    */
+        /* ignore.                                                            */
+        {
+            bool legacy = true;
+            FILE *abi_f = fopen(path, "rb");
+            if (abi_f != NULL) {
+                NroStart abi_start;
+                if (fread(&abi_start, sizeof(abi_start), 1, abi_f) == 1
+                    && fseek(abi_f, abi_start.mod_offset + 0x34, SEEK_SET) == 0) {
+                    u32 abi_magic = 0, abi_version = 0;
+                    if (fread(&abi_magic, sizeof(abi_magic), 1, abi_f) == 1
+                        && fread(&abi_version, sizeof(abi_version), 1, abi_f) == 1
+                        && abi_magic == NRO_ABI_MAGIC
+                        && abi_version != 0) {
+                        legacy = false;
+                    }
+                }
+                fclose(abi_f);
+            }
+            (void)svcSetProcessLegacyTlsAbi(CUR_PROCESS_HANDLE, legacy);
+        }
+
         Result rc = envSetNextLoad(path, argBuf);
         if(R_FAILED(rc)) {
             memset(msg, 0, sizeof(msg));
